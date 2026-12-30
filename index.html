@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="hu"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Irány Pálköve</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font:16px system-ui,sans-serif}
+video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+.p{position:fixed;left:0;right:0;padding:10px 14px;background:#0009}
+#info{top:0;padding-top:calc(10px + env(safe-area-inset-top))}
+#ctl{bottom:0;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+input{width:100%}
+button{font:inherit;padding:14px 28px;position:fixed;top:45%;left:50%;transform:translateX(-50%)}
+</style></head><body>
+<video id="v" autoplay playsinline muted></video><canvas id="c"></canvas>
+<div class="p" id="info">Koppints az Indításra, és engedélyezd a kamerát és a helyadatokat.</div>
+<div class="p" id="ctl">
+Finomhangolás: <span id="ot">0</span>°<input id="off" type="range" min="-30" max="30" step="0.5" value="0">
+Látószög (zoom-illesztés)<input id="fov" type="range" min="45" max="85" value="65">
+</div>
+<button id="go">Indítás</button>
+<script>
+const T={lat:46.8247709,lon:17.5949089}, DECL=5.8, D=Math.PI/180;
+let pos=null,R=null,err='';
+const $=id=>document.getElementById(id), c=$('c'), g=c.getContext('2d');
+$('go').onclick=async()=>{
+  $('go').remove();
+  navigator.geolocation.watchPosition(p=>pos=p.coords,e=>err='Helyadat hiba: '+e.message,{enableHighAccuracy:true});
+  addEventListener('deviceorientationabsolute',orient);
+  try{$('v').srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}})}
+  catch(e){err='Kamera hiba: '+e.message}
+  requestAnimationFrame(draw);
+};
+function orient(e){
+  if(e.alpha===null)return;
+  const a=e.alpha*D,b=e.beta*D,y=e.gamma*D,cA=Math.cos(a),sA=Math.sin(a),cB=Math.cos(b),sB=Math.sin(b),cG=Math.cos(y),sG=Math.sin(y);
+  const n=[cA*cG-sA*sB*sG,-cB*sA,cA*sG+cG*sA*sB,
+           cG*sA+cA*sB*sG,cA*cB,sA*sG-cA*cG*sB,
+           -cB*sG,sB,cB*cG];
+  R=R?R.map((v,i)=>v+(n[i]-v)*0.2):n;
+}
+function target(){
+  const p1=pos.latitude*D,p2=T.lat*D,dl=(T.lon-pos.longitude)*D;
+  const brg=(Math.atan2(Math.sin(dl)*Math.cos(p2),Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl))/D+360)%360;
+  const h=Math.sin((p2-p1)/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;
+  return {brg,km:12742*Math.asin(Math.sqrt(h))};
+}
+function project(az,el){
+  const w=[Math.cos(el*D)*Math.sin(az*D),Math.cos(el*D)*Math.cos(az*D),Math.sin(el*D)];
+  const X=R[0]*w[0]+R[3]*w[1]+R[6]*w[2], Y=R[1]*w[0]+R[4]*w[1]+R[7]*w[2], Z=R[2]*w[0]+R[5]*w[1]+R[8]*w[2];
+  if(Z>-0.15)return null;
+  const s=(screen.orientation?screen.orientation.angle:0)*D;
+  const x=X*Math.cos(s)-Y*Math.sin(s), y=X*Math.sin(s)+Y*Math.cos(s);
+  const v=$('v'),vw=v.videoWidth||720,vh=v.videoHeight||1280,k=Math.max(innerWidth/vw,innerHeight/vh);
+  const f=Math.max(vw,vh)*k/2/Math.tan($('fov').value*D/2);
+  return [innerWidth/2+f*x/-Z, innerHeight/2-f*y/-Z];
+}
+function path(pts,color,width){
+  g.strokeStyle=color;g.lineWidth=width;g.beginPath();let on=false;
+  for(const p of pts){if(!p){on=false;continue}on?g.lineTo(...p):g.moveTo(...p);on=true}
+  g.stroke();
+}
+function draw(){
+  requestAnimationFrame(draw);
+  c.width=innerWidth;c.height=innerHeight;
+  $('ot').textContent=$('off').value;
+  if(!pos||!R){$('info').textContent=err||(!pos?'GPS-re várok…':'Iránytűre várok…');return}
+  const t=target(), off=+$('off').value, az=t.brg-DECL+off;
+  const line=[],hor=[];
+  for(let el=-75;el<=75;el+=3)line.push(project(az,el));
+  for(let d=-70;d<=70;d+=3)hor.push(project(az+d,0));
+  path(hor,'#fff8',1);path(line,'#f22',4);
+  const p=project(az,3);
+  g.fillStyle='#fff';g.strokeStyle='#000';g.lineWidth=4;g.font='bold 18px system-ui';g.textAlign='center';
+  const label=(s,x,y)=>{g.strokeText(s,x,y);g.fillText(s,x,y)};
+  if(p&&p[0]>0&&p[0]<innerWidth)label('Pálköve',p[0],p[1]);
+  else{
+    const head=Math.atan2(-R[2],-R[5])/D, diff=((az-head)%360+540)%360-180;
+    label(diff>0?'Fordulj jobbra ▶':'◀ Fordulj balra',innerWidth/2,innerHeight/2);
+  }
+  $('info').textContent=err||`Pálköve: ${t.km.toFixed(1)} km, ${t.brg.toFixed(0)}° · GPS ±${pos.accuracy.toFixed(0)} m`;
+}
+</script></body></html>
